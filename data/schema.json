@@ -5,11 +5,26 @@
   "items": {
     "type": "object",
     "properties": {
-      "id": {
+      "symbol": {
         "type": "string"
       },
-      "metadata": {
-        "type": "object"
+      "date": {
+        "type": "string"
+      },
+      "open": {
+        "type": "number"
+      },
+      "high": {
+        "type": "number"
+      },
+      "low": {
+        "type": "number"
+      },
+      "close": {
+        "type": "number"
+      },
+      "volume": {
+        "type": "integer"
       }
     }
   }
