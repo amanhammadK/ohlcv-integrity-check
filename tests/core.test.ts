@@ -4,13 +4,13 @@ import { query, getRecord, stats } from "../src/core.js";
 describe("dataset core", () => {
   it("query returns results", async () => {
     const results = await query({});
-    expect(Array.isArray(results)).toBe(true);
+    expect(Array.isArray(results.records)).toBe(true);
   });
 
   it("getRecord returns single record", async () => {
     const all = await query({});
-    if (all.length > 0) {
-      const record = await getRecord(all[0].id);
+    if (all.records.length > 0) {
+      const record = await getRecord(all.records[0].id);
       expect(record).toBeTruthy();
     }
   });
