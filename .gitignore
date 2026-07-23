@@ -9,3 +9,4 @@ __pycache__/
 data/*.csv
 data/*.parquet
 !data/sample.csv
+# ci-trigger
