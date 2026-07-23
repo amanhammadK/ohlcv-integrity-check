@@ -1,9 +1,23 @@
 import { describe, it, expect } from "vitest";
-import { processItem } from "../src/core.js";
-describe("server", () => {
-  it("should process input", async () => {
-    const r = await processItem("test");
-    expect(r).toHaveProperty("result");
-    expect(r.status).toBe("completed");
+import { query, getRecord, stats } from "../src/core.js";
+
+describe("dataset core", () => {
+  it("query returns results", async () => {
+    const results = await query({});
+    expect(Array.isArray(results)).toBe(true);
+  });
+
+  it("getRecord returns single record", async () => {
+    const all = await query({});
+    if (all.length > 0) {
+      const record = await getRecord(all[0].id);
+      expect(record).toBeTruthy();
+    }
+  });
+
+  it("stats returns summary", async () => {
+    const s = await stats();
+    expect(s).toBeDefined();
+    expect(s).toHaveProperty("count");
   });
 });
