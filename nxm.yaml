@@ -1,26 +1,27 @@
 schema_version: "3.0"
-id: "nxm.agent.market-research-agent"
-name: "Market Research Agent"
-version: "1.2.0"
-type: "agent"
-description: "Autonomously searches competitor web interfaces and generates market positioning reports."
+id: "nxm.dataset.stock-prices-dataset"
+name: "Stock Prices Dataset"
+version: "1.0.0"
+type: "dataset"
+description: "Stock market OHLCV data with realistic price movements, technical indicators, and fundamental metrics for financial analysis and trading model training."
 
 marketplace:
   enabled: true
   pricing:
     currency: "USDC"
-    amount: 100.00
+    amount: 50.00
     model: "one-time"
   tags:
-    - "marketing"
-    - "competitor-analysis"
-    - "agentic"
-  min_reputation_tier: 2
+    - "finance"
+    - "stocks"
+    - "trading"
+    - "ohlc"
+  min_reputation_tier: 1
 
 runtime:
   language: "python"
   version: ">=3.11"
-  entrypoint: "poetry run python -m src.main"
+  entrypoint: "python scripts/generate.py"
   port: 8080
   docker:
     file: "./Dockerfile"
@@ -33,25 +34,12 @@ dependencies:
   sdk:
     name: "nxm-mastermind-sdk"
     version: "^1.0.0"
-  backing_services:
-    - name: "postgres"
-      version: "^15.0"
-    - name: "redis"
-      version: "^7.0"
-    - name: "rabbitmq"
-      version: "^3.11"
-  external_apis:
-    - name: "openai"
-      optional: false
-    - name: "serpapi"
-      optional: true
+  backing_services: []
+  external_apis: []
 
 security:
   vault_policies:
     - "nxm-agent-base"
-    - "nxm-postgres-readwrite"
   entitlements:
     - "network:outbound"
     - "storage:readwrite"
-    - "secret:token-provisioner"
-  opa_policy_path: "./deploy/opa/policy.rego"
