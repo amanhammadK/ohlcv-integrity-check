@@ -1,21 +1,19 @@
 schema_version: "3.0"
 id: "nxm.dataset.stock-prices-dataset"
 name: "Stock Prices Dataset"
-version: "1.0.0"
+version: "2.0.0"
 type: "dataset"
-description: "Stock market OHLCV data with realistic price movements, technical indicators, and fundamental metrics for financial analysis and trading model training."
+description: "Production-ready dataset for the NxM Marketplace."
 
 marketplace:
   enabled: true
   pricing:
     currency: "USDC"
-    amount: 50.00
-    model: "one-time"
+    amount: 0.00
+    model: "free"
   tags:
-    - "finance"
-    - "stocks"
-    - "trading"
-    - "ohlc"
+    - "dataset"
+    - "nxm"
   min_reputation_tier: 1
 
 runtime:
@@ -25,16 +23,11 @@ runtime:
   port: 8080
   docker:
     file: "./Dockerfile"
-    target: "release"
-  resources:
-    cpu: "500m"
-    memory: "512Mi"
 
 dependencies:
   sdk:
-    name: "nxm-mastermind-sdk"
+    name: "@nxm/sdk"
     version: "^1.0.0"
-  backing_services: []
   external_apis: []
 
 security:
@@ -42,4 +35,3 @@ security:
     - "nxm-agent-base"
   entitlements:
     - "network:outbound"
-    - "storage:readwrite"
