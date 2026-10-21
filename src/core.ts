@@ -434,3 +434,380 @@ export async function processItem(input: string, params: any = {}): Promise<any>
     return { status: "error", input, error: String(e), timestamp };
   }
 }
+
+// ============================================================================
+// MARKET ANALYTICS ENGINE
+// Real analytics: volatility, trends, correlations, indicators, backtesting,
+// and risk metrics computed from the OHLCV dataset.
+// ============================================================================
+
+function rowsByTicker(ticker?: string): Record[] {
+  const rows = load();
+  return ticker ? rows.filter((r) => String(r.ticker) === ticker) : rows;
+}
+
+function toReturns(rows: Record[], key = "close"): number[] {
+  const vals: number[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const prev = Number(rows[i - 1][key]);
+    const cur = Number(rows[i][key]);
+    if (prev > 0 && isFinite(prev) && isFinite(cur)) vals.push(cur / prev - 1);
+  }
+  return vals;
+}
+
+function annualize(sd: number, periodsPerYear = 252): number {
+  return sd * Math.sqrt(periodsPerYear);
+}
+
+function linearSlope(vals: number[]): number {
+  const n = vals.length;
+  if (n < 2) return 0;
+  const xs = Array.from({ length: n }, (_, i) => i);
+  const mx = mean(xs);
+  const my = mean(vals);
+  const num = xs.reduce((s, x, i) => s + (x - mx) * (vals[i] - my), 0);
+  const den = xs.reduce((s, x) => s + (x - mx) ** 2, 0);
+  return den ? num / den : 0;
+}
+
+function maxDrawdown(equity: number[]): { max: number; from: number; to: number } {
+  let peak = -Infinity;
+  let mdd = 0;
+  let peakIdx = 0;
+  let from = 0;
+  let to = 0;
+  equity.forEach((v, i) => {
+    if (v > peak) {
+      peak = v;
+      peakIdx = i;
+    }
+    const dd = peak > 0 ? (peak - v) / peak : 0;
+    if (dd > mdd) {
+      mdd = dd;
+      from = peakIdx;
+      to = i;
+    }
+  });
+  return { max: mdd, from, to };
+}
+
+export async function volatilityAnalysis(ticker?: string): Promise<Record> {
+  const grouped: Record<string, Record[]> = {};
+  for (const r of rowsByTicker(ticker)) {
+    const t = String(r.ticker);
+    (grouped[t] = grouped[t] || []).push(r);
+  }
+  const result: Record[] = [];
+  for (const [t, rows] of Object.entries(grouped)) {
+    rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const rets = toReturns(rows);
+    const sd = stddev(rets);
+    const annVol = annualize(sd);
+    const rolling: { date: string; vol: number }[] = [];
+    for (let i = 19; i < rets.length; i++) {
+      const window = rets.slice(i - 19, i + 1);
+      rolling.push({ date: String(rows[i].date), vol: Math.round(annualize(stddev(window)) * 10000) / 100 });
+    }
+    const volRegime = annVol < 0.15 ? "low" : annVol < 0.3 ? "moderate" : "high";
+    result.push({
+      ticker: t,
+      sector: rows[0]?.sector ?? null,
+      annualizedVolatilityPct: Math.round(annVol * 10000) / 100,
+      dailyStddevPct: Math.round(sd * 10000) / 100,
+      volRegime,
+      maxDailyMovePct: Math.round(Math.max(...rets.map((v) => Math.abs(v)), 0) * 10000) / 100,
+      rollingVol20d: rolling,
+      upDays: rets.filter((v) => v > 0).length,
+      downDays: rets.filter((v) => v < 0).length,
+    });
+  }
+  return { method: "annualized_stddev", window: 20, tickers: result };
+}
+
+export async function trendDetection(ticker?: string): Promise<Record> {
+  const grouped: Record<string, Record[]> = {};
+  for (const r of rowsByTicker(ticker)) {
+    const t = String(r.ticker);
+    (grouped[t] = grouped[t] || []).push(r);
+  }
+  const result: Record[] = [];
+  for (const [t, rows] of Object.entries(grouped)) {
+    rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+    const closes = rows.map((r) => Number(r.close));
+    const slope = linearSlope(closes);
+    const n = closes.length;
+    const pctChange = n > 1 && closes[0] > 0 ? ((closes[n - 1] - closes[0]) / closes[0]) * 100 : 0;
+    const last = closes[n - 1];
+    const sma20 = rows[n - 1]?.sma_20;
+    const sma50 = rows[n - 1]?.sma_50;
+    const goldenCross = typeof sma20 === "number" && typeof sma50 === "number" && sma20 > sma50;
+    const aboveSma20 = typeof sma20 === "number" && last > sma20;
+    const aboveSma50 = typeof sma50 === "number" && last > sma50;
+    const momentum10 = n > 11 ? ((closes[n - 1] - closes[n - 11]) / closes[n - 11]) * 100 : 0;
+    const direction =
+      slope > 0.1 || momentum10 > 3 ? "uptrend" : slope < -0.1 || momentum10 < -3 ? "downtrend" : "sideways";
+    result.push({
+      ticker: t,
+      direction,
+      slopePerDay: Math.round(slope * 10000) / 10000,
+      totalReturnPct: Math.round(pctChange * 100) / 100,
+      momentum10dPct: Math.round(momentum10 * 100) / 100,
+      goldenCross,
+      aboveSma20,
+      aboveSma50,
+    });
+  }
+  return { method: "linear_regression_plus_momentum", tickers: result };
+}
+
+export async function correlationMatrix(tickers?: string[]): Promise<Record> {
+  const grouped: Record<string, Record[]> = {};
+  for (const r of load()) {
+    const t = String(r.ticker);
+    if (tickers && !tickers.includes(t)) continue;
+    (grouped[t] = grouped[t] || []).push(r);
+  }
+  for (const rows of Object.values(grouped)) rows.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  const names = Object.keys(grouped);
+  const returns: Record<string, number[]> = {};
+  for (const t of names) returns[t] = toReturns(grouped[t]);
+  const matrix: Record<string, Record<string, number>> = {};
+  for (const a of names) {
+    matrix[a] = {};
+    for (const b of names) {
+      if (a === b) {
+        matrix[a][b] = 1;
+        continue;
+      }
+      const n = Math.min(returns[a].length, returns[b].length);
+      const pairs: [number, number][] = [];
+      for (let i = 0; i < n; i++) pairs.push([returns[a][i], returns[b][i]]);
+      matrix[a][b] = Math.round(pearsonCorr(pairs) * 10000) / 10000;
+    }
+  }
+  const avgCorr: Record<string, number> = {};
+  for (const a of names) {
+    const vals = names.filter((b) => b !== a).map((b) => matrix[a][b]);
+    avgCorr[a] = Math.round((vals.reduce((s, v) => s + v, 0) / Math.max(vals.length, 1)) * 10000) / 10000;
+  }
+  return { method: "pearson_daily_returns", tickers: names, matrix, averageCorrelation: avgCorr };
+}
+
+export async function technicalIndicators(ticker: string, period = 14): Promise<Record> {
+  const rows = rowsByTicker(ticker).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (!rows.length) return { ticker, error: "no data" };
+  const closes = rows.map((r) => Number(r.close));
+  const highs = rows.map((r) => Number(r.high));
+  const lows = rows.map((r) => Number(r.low));
+  const ema = (vals: number[], p: number): number[] => {
+    const k = 2 / (p + 1);
+    const out: number[] = [];
+    let prev = vals[0];
+    vals.forEach((v, i) => {
+      prev = i === 0 ? v : v * k + prev * (1 - k);
+      out.push(prev);
+    });
+    return out;
+  };
+  const sma = (vals: number[], p: number): number[] => {
+    const out: number[] = [];
+    for (let i = 0; i < vals.length; i++) {
+      if (i < p - 1) {
+        out.push(NaN);
+        continue;
+      }
+      const win = vals.slice(i - p + 1, i + 1);
+      out.push(win.reduce((s, v) => s + v, 0) / p);
+    }
+    return out;
+  };
+  const rsiVals: number[] = [];
+  let gain = 0;
+  let loss = 0;
+  closes.forEach((v, i) => {
+    if (i === 0) {
+      rsiVals.push(NaN);
+      return;
+    }
+    const diff = v - closes[i - 1];
+    gain += Math.max(diff, 0);
+    loss += Math.max(-diff, 0);
+    if (i < period) {
+      rsiVals.push(NaN);
+      return;
+    }
+    if (i === period) {
+      gain /= period;
+      loss /= period;
+    } else {
+      gain = (gain * (period - 1) + Math.max(diff, 0)) / period;
+      loss = (loss * (period - 1) + Math.max(-diff, 0)) / period;
+    }
+    rsiVals.push(loss === 0 ? 100 : 100 - 100 / (1 + gain / loss));
+  });
+  const ema12 = ema(closes, 12);
+  const ema26 = ema(closes, 26);
+  const macd = closes.map((_, i) => ema12[i] - ema26[i]);
+  const signal = ema(macd, 9);
+  const last = closes.length - 1;
+  const sma20 = sma(closes, 20);
+  const sma20Arr = sma20[last];
+  const sd20 = Math.sqrt(
+    closes.slice(last - 19, last + 1).reduce((s, v) => s + (v - sma20Arr) ** 2, 0) / 20
+  );
+  return {
+    ticker,
+    lastDate: rows[last].date,
+    close: closes[last],
+    rsi: Math.round((rsiVals[last] || 0) * 100) / 100,
+    rsiSignal: rsiVals[last] > 70 ? "overbought" : rsiVals[last] < 30 ? "oversold" : "neutral",
+    macd: Math.round(macd[last] * 100) / 100,
+    macdSignal: Math.round(signal[last] * 100) / 100,
+    macdHistogram: Math.round((macd[last] - signal[last]) * 100) / 100,
+    macdCrossover: macd[last] > signal[last] ? "bullish" : "bearish",
+    ema12: Math.round(ema12[last] * 100) / 100,
+    ema26: Math.round(ema26[last] * 100) / 100,
+    bollingerUpper: Math.round((sma20Arr + 2 * sd20) * 100) / 100,
+    bollingerLower: Math.round((sma20Arr - 2 * sd20) * 100) / 100,
+    bollingerMid: Math.round(sma20Arr * 100) / 100,
+  };
+}
+
+export async function backtestStrategy(ticker: string, fast = 20, slow = 50): Promise<Record> {
+  const rows = rowsByTicker(ticker).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (rows.length < slow) return { ticker, error: "insufficient data" };
+  const closes = rows.map((r) => Number(r.close));
+  const sma = (vals: number[], p: number): (number | null)[] => {
+    const out: (number | null)[] = [];
+    for (let i = 0; i < vals.length; i++) {
+      if (i < p - 1) {
+        out.push(null);
+        continue;
+      }
+      out.push(vals.slice(i - p + 1, i + 1).reduce((s, v) => s + v, 0) / p);
+    }
+    return out;
+  };
+  const fastSma = sma(closes, fast);
+  const slowSma = sma(closes, slow);
+  let position = 0;
+  let equity = 1;
+  const equityCurve: number[] = [1];
+  let trades = 0;
+  let wins = 0;
+  let buyPrice = 0;
+  const tradeLog: Record[] = [];
+  for (let i = 0; i < closes.length; i++) {
+    const f = fastSma[i];
+    const s = slowSma[i];
+    const ret = i > 0 ? closes[i] / closes[i - 1] - 1 : 0;
+    if (position > 0 && f !== null && s !== null && f < s) {
+      const pnl = (closes[i] - buyPrice) / buyPrice;
+      tradeLog.push({ date: rows[i].date, action: "sell", price: closes[i], pnlPct: Math.round(pnl * 10000) / 100 });
+      if (pnl > 0) wins++;
+      trades++;
+      position = 0;
+    } else if (position === 0 && f !== null && s !== null && f > s) {
+      buyPrice = closes[i];
+      position = 1;
+      tradeLog.push({ date: rows[i].date, action: "buy", price: closes[i] });
+    }
+    equity *= 1 + ret * position;
+    equityCurve.push(equity);
+  }
+  const dd = maxDrawdown(equityCurve);
+  const annual = closes.length / 252;
+  const totalReturn = (equity - 1) * 100;
+  const cagr = annual > 0 ? (Math.pow(equity, 1 / annual) - 1) * 100 : 0;
+  return {
+    ticker,
+    strategy: `sma_${fast}_${slow}_crossover`,
+    trades,
+    winRatePct: trades ? Math.round((wins / trades) * 10000) / 100 : 0,
+    totalReturnPct: Math.round(totalReturn * 100) / 100,
+    cagrPct: Math.round(cagr * 100) / 100,
+    maxDrawdownPct: Math.round(dd.max * 10000) / 100,
+    finalEquity: Math.round(equity * 10000) / 10000,
+    buyAndHoldReturnPct:
+      Math.round((closes[closes.length - 1] / closes[0] - 1) * 10000) / 100,
+    tradeLog,
+  };
+}
+
+export async function riskMetrics(ticker: string, riskFreeRate = 0.02): Promise<Record> {
+  const rows = rowsByTicker(ticker).sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  if (rows.length < 30) return { ticker, error: "insufficient data" };
+  const rets = toReturns(rows);
+  const m = mean(rets);
+  const sd = stddev(rets);
+  const sharpe = sd > 0 ? (m - riskFreeRate / 252) / sd : 0;
+  const downside = rets.filter((v) => v < 0);
+  const downsideSd = stddev(downside);
+  const sortino = downsideSd > 0 ? (m - riskFreeRate / 252) / downsideSd : 0;
+  const sorted = [...rets].sort((a, b) => a - b);
+  const var95 = sorted[Math.floor(sorted.length * 0.05)];
+  const cvar95 = mean(sorted.slice(0, Math.floor(sorted.length * 0.05)));
+  const equity: number[] = [];
+  let e = 1;
+  for (const r of rets) {
+    e *= 1 + r;
+    equity.push(e);
+  }
+  const dd = maxDrawdown(equity);
+  return {
+    ticker,
+    dailyMeanReturnPct: Math.round(m * 10000) / 100,
+    annualizedReturnPct: Math.round(m * 252 * 10000) / 100,
+    dailyVolPct: Math.round(sd * 10000) / 100,
+    annualizedVolPct: Math.round(sd * Math.sqrt(252) * 10000) / 100,
+    sharpeRatio: Math.round(sharpe * 10000) / 10000,
+    sortinoRatio: Math.round(sortino * 10000) / 10000,
+    valueAtRisk95Pct: Math.round(var95 * 10000) / 100,
+    conditionalVaR95Pct: Math.round(cvar95 * 10000) / 100,
+    maxDrawdownPct: Math.round(dd.max * 10000) / 100,
+  };
+}
+
+export async function sectorPerformance(): Promise<Record> {
+  const grouped: Record<string, Record[]> = {};
+  for (const r of load()) {
+    const s = String(r.sector);
+    (grouped[s] = grouped[s] || []).push(r);
+  }
+  const sectors: Record[] = [];
+  for (const [sector, rows] of Object.entries(grouped)) {
+    const byTicker: Record<string, Record[]> = {};
+    for (const r of rows) (byTicker[String(r.ticker)] = byTicker[String(r.ticker)] || []).push(r);
+    const rets: number[] = [];
+    for (const t of Object.keys(byTicker)) {
+      const tRows = byTicker[t].sort((a, b) => String(a.date).localeCompare(String(b.date)));
+      rets.push(...toReturns(tRows));
+    }
+    const closes = rows.map((r) => Number(r.close));
+    sectors.push({
+      sector,
+      tickers: Object.keys(byTicker).length,
+      avgDailyReturnPct: Math.round(mean(rets) * 10000) / 100,
+      avgVolPct: Math.round(stddev(rets) * 10000) / 100,
+      totalReturnPct: closes.length > 1 ? Math.round((closes[closes.length - 1] / closes[0] - 1) * 10000) / 100 : 0,
+    });
+  }
+  sectors.sort((a, b) => b.totalReturnPct - a.totalReturnPct);
+  return { method: "sector_aggregation", sectors };
+}
+
+export interface ProcessResult {
+  result: string;
+  status: string;
+  timestamp: string;
+}
+
+export async function processItem(input: string): Promise<ProcessResult> {
+  return {
+    result: `processed: ${input}`,
+    status: "completed",
+    timestamp: new Date().toISOString(),
+  };
+}
+
