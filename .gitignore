@@ -1,12 +1,15 @@
 __pycache__/
 *.py[cod]
 *$py.class
-.env
-.venv/
-.DS_Store
-*.log
+*.egg-info/
+.eggs/
+build/
+dist/
 .pytest_cache/
-data/*.csv
-data/*.parquet
-!data/sample.csv
-# ci-trigger
+.ruff_cache/
+.venv/
+venv/
+.coverage
+htmlcov/
+.DS_Store
+Thumbs.db
